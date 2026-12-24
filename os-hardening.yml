@@ -32,9 +32,11 @@
         - /etc/issue
         - /etc/issue.net
 
-    - name: Install unattended-upgrades
+    - name: Install unattended-upgrades and APT maintenance tools
       ansible.builtin.apt:
-        name: unattended-upgrades
+        name: >-
+          {{ ['unattended-upgrades', 'apt-listchanges', 'needrestart']
+             + (['apt-listbugs'] if ansible_facts['distribution'] == 'Debian' else []) }}
         state: present
         update_cache: true
         cache_valid_time: 3600
