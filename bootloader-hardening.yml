@@ -1,0 +1,93 @@
+---
+- name: Require GRUB authentication on the local host
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    grub_superuser: grubadmin
+
+  vars_prompt:
+    - name: grub_boot_password
+      prompt: Enter the GRUB password
+      private: true
+      confirm: true
+
+  tasks:
+    - name: Require Debian or Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+        fail_msg: This playbook targets Debian or Ubuntu using GRUB 2.
+
+    - name: Check that the GRUB tools and configuration exist
+      ansible.builtin.stat:
+        path: '{{ item }}'
+        follow: true
+      register: grub_paths
+      loop:
+        - /usr/sbin/update-grub
+        - /etc/grub.d
+        - /boot/grub/grub.cfg
+
+    - name: Require an existing GRUB installation
+      ansible.builtin.assert:
+        that:
+          - grub_paths.results[0].stat.executable | default(false)
+          - grub_paths.results[1].stat.isdir | default(false)
+          - grub_paths.results[2].stat.isreg | default(false)
+        fail_msg: GRUB tools or configuration are missing. Verify GRUB is your active bootloader and mount /boot if it is separate.
+
+    - name: Require a nonempty single-line password and a valid GRUB username
+      ansible.builtin.assert:
+        that:
+          - grub_superuser is match('^[A-Za-z0-9_]+\Z')
+          - (grub_boot_password | default('') | length) > 0
+          - (grub_boot_password | default('')) is match('^[^\r\n]+\Z')
+      no_log: true
+
+    - name: Generate a GRUB password hash locally
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/grub-mkpasswd-pbkdf2
+        stdin: "{{ grub_boot_password ~ '\n' ~ grub_boot_password }}"
+        expand_argument_vars: false
+      register: grub_hash_result
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Extract the GRUB password hash
+      ansible.builtin.set_fact:
+        grub_password_hash: "{{ grub_hash_result.stdout | regex_search('grub\\.pbkdf2\\.sha512\\.[1-9][0-9]*\\.[0-9A-Fa-f]+\\.[0-9A-Fa-f]{128}(?![0-9A-Fa-f])') }}"
+      no_log: true
+
+    - name: Verify that GRUB returned a password hash
+      ansible.builtin.assert:
+        that:
+          - grub_password_hash is match('^grub\.pbkdf2\.sha512\.[1-9][0-9]*\.[0-9A-Fa-f]+\.[0-9A-Fa-f]{128}\Z')
+      no_log: true
+
+    - name: Install the GRUB authentication script
+      ansible.builtin.copy:
+        dest: /etc/grub.d/01_bootloader_auth
+        owner: root
+        group: root
+        mode: '0700'
+        backup: true
+        validate: /bin/sh -n %s
+        content: |
+          #!/bin/sh
+          # Managed by Ansible.
+          /bin/cat <<'GRUB_AUTH'
+          set superusers="{{ grub_superuser }}"
+          export superusers
+          password_pbkdf2 {{ grub_superuser }} {{ grub_password_hash }}
+          GRUB_AUTH
+      no_log: true
+      diff: false
+
+    - name: Regenerate the GRUB configuration
+      ansible.builtin.command: /usr/sbin/update-grub
+      when: not ansible_check_mode
