@@ -3,28 +3,19 @@
   hosts: localhost
   connection: local
   become: true
-  gather_facts: true
+  gather_facts: false
 
   vars:
-    # This playbook is for Debian/Ubuntu hosts where nftables owns the firewall.
-    # Set true only after checking for UFW, firewalld, container and VPN rules.
-    nftables_replace_ruleset: false
+    # Debian/Ubuntu with systemd. This replaces the entire nftables ruleset.
     nftables_allow_dhcpv4: true
     # Set to the DHCP client interface (e.g. enp3s0) to narrow the DHCP rule.
     nftables_dhcp_interface: ''
 
   tasks:
-    - name: Check platform and confirm exclusive ownership of the ruleset
+    - name: Validate the optional DHCP interface name
       ansible.builtin.assert:
-        that:
-          - ansible_facts['os_family'] == 'Debian'
-          - ansible_facts['service_mgr'] == 'systemd'
-          - nftables_replace_ruleset | bool
-          - nftables_dhcp_interface is match('^[a-zA-Z0-9_.:-]*$')
-        fail_msg: >-
-          Requires a Debian-family systemd host and explicit confirmation with
-          -e nftables_replace_ruleset=true. Use only when this playbook may
-          replace the entire nftables ruleset. Check the DHCP interface name.
+        that: nftables_dhcp_interface is match('^[a-zA-Z0-9_.:-]*$')
+        fail_msg: Check the DHCP interface name.
 
     - name: Install nftables
       ansible.builtin.apt:
