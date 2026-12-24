@@ -1,0 +1,80 @@
+---
+- name: Harden the local firewall with nftables
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    # This playbook is for Debian/Ubuntu hosts where nftables owns the firewall.
+    # Set true only after checking for UFW, firewalld, container and VPN rules.
+    nftables_replace_ruleset: false
+    nftables_allow_dhcpv4: true
+    # Set to the DHCP client interface (e.g. enp3s0) to narrow the DHCP rule.
+    nftables_dhcp_interface: ''
+
+  tasks:
+    - name: Check platform and confirm exclusive ownership of the ruleset
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['os_family'] == 'Debian'
+          - ansible_facts['service_mgr'] == 'systemd'
+          - nftables_replace_ruleset | bool
+          - nftables_dhcp_interface is match('^[a-zA-Z0-9_.:-]*$')
+        fail_msg: >-
+          Requires a Debian-family systemd host and explicit confirmation with
+          -e nftables_replace_ruleset=true. Use only when this playbook may
+          replace the entire nftables ruleset. Check the DHCP interface name.
+
+    - name: Install nftables
+      ansible.builtin.apt:
+        name: nftables
+        state: present
+        policy_rc_d: 101
+
+    - name: Validate and install the persistent firewall configuration
+      ansible.builtin.copy:
+        dest: /etc/nftables.conf
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+        validate: /usr/sbin/nft --check --file %s
+        content: |
+          #!/usr/sbin/nft -f
+          flush ruleset
+
+          table inet filter {
+              chain input {
+                  type filter hook input priority filter; policy drop;
+
+                  iifname != "lo" meta nfproto ipv6 counter drop
+                  iifname != "lo" ip saddr 127.0.0.0/8 counter drop
+                  iifname != "lo" ip daddr 127.0.0.0/8 counter drop
+                  ct state invalid counter drop
+                  iifname "lo" accept
+                  ct state established,related accept
+          {% if nftables_allow_dhcpv4 | bool %}
+                  {% if nftables_dhcp_interface %}iifname {{ nftables_dhcp_interface | to_json }} {% endif %}meta nfproto ipv4 udp sport 67 udp dport 68 accept
+          {% endif %}
+                  counter drop
+              }
+
+              chain forward {
+                  type filter hook forward priority filter; policy drop;
+                  counter drop
+              }
+
+              chain output {
+                  type filter hook output priority filter; policy accept;
+                  oifname != "lo" meta nfproto ipv6 counter drop
+              }
+          }
+      register: nftables_config
+
+    - name: Enable and apply the firewall
+      ansible.builtin.systemd_service:
+        name: nftables.service
+        enabled: true
+        state: "{{ 'reloaded' if nftables_config.changed else 'started' }}"
+      when: not ansible_check_mode
