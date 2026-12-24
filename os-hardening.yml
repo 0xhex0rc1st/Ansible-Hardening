@@ -1,0 +1,62 @@
+---
+- name: Harden the local operating system
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    os_hardening_banner: |
+      WARNING: This system is for authorized use only.
+      Unauthorized access or use is prohibited. If you are not authorized,
+      disconnect now. Activity may be monitored and recorded in accordance
+      with applicable law and organizational policy.
+
+  tasks:
+    - name: Require Debian or Ubuntu with systemd
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+          - ansible_facts['service_mgr'] == 'systemd'
+        fail_msg: This playbook requires Debian or Ubuntu running systemd.
+
+    - name: Install the pre-login warning banners
+      ansible.builtin.copy:
+        dest: '{{ item }}'
+        content: '{{ os_hardening_banner }}'
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      loop:
+        - /etc/issue
+        - /etc/issue.net
+
+    - name: Install unattended-upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable daily unattended upgrades and disable automatic reboots
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99-os-hardening-unattended-upgrades
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          // Managed by Ansible. Retain the distribution's allowed origins.
+          APT::Periodic::Enable "1";
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          Unattended-Upgrade::Automatic-Reboot "false";
+
+    - name: Enable and start the APT periodic timers
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        enabled: true
+        state: started
+      loop:
+        - apt-daily.timer
+        - apt-daily-upgrade.timer
