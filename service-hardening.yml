@@ -1,0 +1,43 @@
+---
+- name: Harden local Linux services
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    hardening_units:
+      # Stop activation units before stopping the services they can start.
+      - cups.socket
+      - cups.path
+      - avahi-daemon.socket
+      - bluetooth.service
+      - cups-browsed.service
+      - cups.service
+      - avahi-daemon.service
+
+  tasks:
+    - name: Require systemd
+      ansible.builtin.assert:
+        that: ansible_facts['service_mgr'] == 'systemd'
+        fail_msg: This playbook requires a Linux host running systemd.
+
+    - name: Discover installed systemd unit files
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - list-unit-files
+          - --no-legend
+          - --no-pager
+      register: hardening_unit_files
+      changed_when: false
+      check_mode: false
+
+    - name: Stop, disable, and mask installed units
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        state: stopped
+        enabled: false
+        masked: true
+      loop: '{{ hardening_units }}'
+      when: item in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)
