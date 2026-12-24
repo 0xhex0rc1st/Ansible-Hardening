@@ -5,10 +5,12 @@
   become: true
   gather_facts: true
 
-  vars:
-    grub_superuser: grubadmin
-
   vars_prompt:
+    - name: grub_superuser
+      prompt: Enter the GRUB username
+      private: false
+      default: grubadmin
+
     - name: grub_boot_password
       prompt: Enter the GRUB password
       private: true
