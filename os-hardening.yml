@@ -35,11 +35,39 @@
     - name: Install unattended-upgrades and APT maintenance tools
       ansible.builtin.apt:
         name: >-
-          {{ ['unattended-upgrades', 'apt-listchanges', 'needrestart', 'apt-show-versions']
+          {{ ['unattended-upgrades', 'apt-listchanges', 'needrestart', 'apt-show-versions', 'debsums', 'cron']
              + (['apt-listbugs'] if ansible_facts['distribution'] == 'Debian' else []) }}
         state: present
         update_cache: true
         cache_valid_time: 3600
+
+    - name: Configure debsums to run weekly
+      ansible.builtin.lineinfile:
+        path: /etc/default/debsums
+        regexp: '^\s*CRON_CHECK\s*='
+        line: CRON_CHECK=weekly
+        create: true
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+      when: not ansible_check_mode
+
+    - name: Verify that the weekly debsums job is runnable by cron
+      ansible.builtin.command: /usr/bin/run-parts --test /etc/cron.weekly
+      register: debsums_weekly_jobs
+      changed_when: false
+      failed_when: >-
+        debsums_weekly_jobs.rc != 0 or
+        '/etc/cron.weekly/debsums' not in debsums_weekly_jobs.stdout_lines
+      when: not ansible_check_mode
+
+    - name: Enable and start cron
+      ansible.builtin.systemd_service:
+        name: cron.service
+        enabled: true
+        state: started
+      when: not ansible_check_mode
 
     - name: Enable daily unattended upgrades and disable automatic reboots
       ansible.builtin.copy:
