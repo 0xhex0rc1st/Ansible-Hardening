@@ -12,6 +12,23 @@
     nftables_dhcp_interface: ''
 
   tasks:
+    - name: Block unused network protocol kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/99-network-hardening.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by Ansible. Block alias-based and explicit modprobe loading.
+          blacklist dccp
+          install dccp /bin/false
+          blacklist sctp
+          install sctp /bin/false
+          blacklist tipc
+          install tipc /bin/false
+          blacklist rds
+          install rds /bin/false
+
     - name: Validate the optional DHCP interface name
       ansible.builtin.assert:
         that: nftables_dhcp_interface is match('^[a-zA-Z0-9_.:-]*$')
