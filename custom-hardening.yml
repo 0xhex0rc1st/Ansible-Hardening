@@ -1,12 +1,14 @@
 ---
-- name: Configure the official Brave APT repository
+- name: Install Brave through Tor and configure managed privacy policies
   hosts: localhost
   connection: local
   become: true
   gather_facts: true
 
   vars:
-    brave_apt_url: https://brave-browser-apt-release.s3.brave.com
+    brave_apt_host: brave-browser-apt-release.s3.brave.com
+    brave_keyring: /usr/share/keyrings/brave-browser-archive-keyring.gpg
+    brave_policy_dir: /etc/brave/policies/managed
 
   tasks:
     - name: Require Debian or Ubuntu on a supported architecture
@@ -14,39 +16,163 @@
         that:
           - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
           - ansible_facts['architecture'] in ['x86_64', 'aarch64']
-        fail_msg: This playbook requires Debian or Ubuntu on amd64 or arm64.
 
-    - name: Install Tor and torsocks before adding the Brave repository
+    - name: Install Tor, torsocks, and APT's Tor transport
       ansible.builtin.apt:
         name:
           - tor
           - torsocks
+          - apt-transport-tor
+          - curl
+          - ca-certificates
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Download the official Brave APT signing keyring
-      ansible.builtin.get_url:
-        url: '{{ brave_apt_url }}/brave-browser-archive-keyring.gpg'
-        dest: /usr/share/keyrings/brave-browser-archive-keyring.gpg
-        owner: root
-        group: root
-        mode: '0644'
-        force: true
-      register: brave_keyring
-
-    - name: Add the official Brave release repository
-      ansible.builtin.get_url:
-        url: '{{ brave_apt_url }}/brave-browser.sources'
-        dest: /etc/apt/sources.list.d/brave-browser-release.sources
-        owner: root
-        group: root
-        mode: '0644'
-        force: true
-      register: brave_source
-
-    - name: Refresh APT metadata
-      ansible.builtin.apt:
-        update_cache: true
-        cache_valid_time: '{{ 0 if brave_keyring.changed or brave_source.changed else 3600 }}'
+    - name: Configure and install Brave on the target host
       when: not ansible_check_mode
+      block:
+        - name: Start the default Tor instance
+          ansible.builtin.systemd_service:
+            name: tor@default.service
+            state: started
+
+        - name: Wait for Tor's local SOCKS listener
+          ansible.builtin.wait_for:
+            host: 127.0.0.1
+            port: 9050
+            timeout: 60
+
+        - name: Create a temporary file for the Brave signing key
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .brave-keyring.gpg
+          register: brave_key_tmp
+          changed_when: false
+
+        - name: Download and install Brave's signing keyring
+          block:
+            - name: Fetch the keyring with torsocks
+              ansible.builtin.command:
+                argv:
+                  - /usr/bin/torsocks
+                  - /usr/bin/curl
+                  - --fail
+                  - --silent
+                  - --show-error
+                  - --noproxy
+                  - '*'
+                  - --proto
+                  - '=https'
+                  - --max-time
+                  - '45'
+                  - --output
+                  - '{{ brave_key_tmp.path }}'
+                  - 'https://{{ brave_apt_host }}/brave-browser-archive-keyring.gpg'
+              register: brave_key_fetch
+              until: brave_key_fetch.rc == 0
+              retries: 5
+              delay: 5
+              changed_when: false
+
+            - name: Put the signing keyring in place
+              ansible.builtin.copy:
+                src: '{{ brave_key_tmp.path }}'
+                remote_src: true
+                dest: '{{ brave_keyring }}'
+                owner: root
+                group: root
+                mode: '0644'
+          always:
+            - name: Remove the temporary signing key file
+              ansible.builtin.file:
+                path: '{{ brave_key_tmp.path }}'
+                state: absent
+              changed_when: false
+
+        - name: Set Brave's release repository to use APT's Tor transport
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/brave-browser-release.sources
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              Types: deb
+              URIs: tor+https://{{ brave_apt_host }}/
+              Suites: stable
+              Components: main
+              Architectures: amd64 arm64
+              Signed-By: {{ brave_keyring }}
+
+        - name: Create the Brave managed policy directory
+          ansible.builtin.file:
+            path: '{{ brave_policy_dir }}'
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Set mandatory Brave privacy policies before first launch
+          ansible.builtin.copy:
+            dest: '{{ brave_policy_dir }}/privacy.json'
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              {
+                "BraveRewardsDisabled": true,
+                "BraveWalletDisabled": true,
+                "BraveVPNDisabled": true,
+                "BraveTalkDisabled": true,
+                "BraveNewsDisabled": true,
+                "BraveAIChatEnabled": false,
+                "MetricsReportingEnabled": false,
+                "BraveP3AEnabled": false,
+                "BraveStatsPingEnabled": false,
+                "BraveWebDiscoveryEnabled": false,
+                "BackgroundModeEnabled": false,
+                "PasswordManagerEnabled": false,
+                "AutofillAddressEnabled": false,
+                "AutofillCreditCardEnabled": false,
+                "DefaultSearchProviderEnabled": true,
+                "DefaultSearchProviderName": "DuckDuckGo",
+                "DefaultSearchProviderKeyword": "duckduckgo.com",
+                "DefaultSearchProviderSearchURL": "https://duckduckgo.com/?q={searchTerms}",
+                "DnsOverHttpsMode": "off",
+                "BuiltInDnsClientEnabled": false,
+                "BlockThirdPartyCookies": true,
+                "DefaultGeolocationSetting": 2,
+                "DefaultNotificationsSetting": 2,
+                "WebRtcIPHandling": "disable_non_proxied_udp",
+                "SyncDisabled": true,
+                "TorDisabled": true,
+                "NetworkPredictionOptions": 2,
+                "SearchSuggestEnabled": false,
+                "DefaultWebUsbGuardSetting": 2,
+                "DefaultSerialGuardSetting": 2,
+                "DefaultWebBluetoothGuardSetting": 2,
+                "SpellCheckServiceEnabled": false,
+                "TranslateEnabled": false,
+                "BrowserNetworkTimeQueriesEnabled": false,
+                "UrlKeyedAnonymizedDataCollectionEnabled": false,
+                "BrowserSignin": 0,
+                "HttpsOnlyMode": "force_enabled",
+                "ExtensionInstallBlocklist": ["*"],
+                "DefaultSensorsSetting": 2,
+                "DefaultWebHidGuardSetting": 2,
+                "DefaultClipboardSetting": 2,
+                "DefaultLocalFontsSetting": 2,
+                "DefaultPopupsSetting": 2,
+                "EnableMediaRouter": false,
+                "SavingBrowserHistoryDisabled": true,
+                "DefaultCookiesSetting": 4,
+                "SafeBrowsingProtectionLevel": 0,
+                "AudioCaptureAllowed": false,
+                "VideoCaptureAllowed": false
+              }
+
+        - name: Refresh APT and install Brave from its release repository
+          ansible.builtin.apt:
+            name: brave-browser
+            state: present
+            update_cache: true
