@@ -16,6 +16,15 @@
           - ansible_facts['architecture'] in ['x86_64', 'aarch64']
         fail_msg: This playbook requires Debian or Ubuntu on amd64 or arm64.
 
+    - name: Install Tor and torsocks before adding the Brave repository
+      ansible.builtin.apt:
+        name:
+          - tor
+          - torsocks
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
     - name: Download the official Brave APT signing keyring
       ansible.builtin.get_url:
         url: '{{ brave_apt_url }}/brave-browser-archive-keyring.gpg'
