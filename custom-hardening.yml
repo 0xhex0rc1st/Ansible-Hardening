@@ -1,0 +1,43 @@
+---
+- name: Configure the official Brave APT repository
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    brave_apt_url: https://brave-browser-apt-release.s3.brave.com
+
+  tasks:
+    - name: Require Debian or Ubuntu on a supported architecture
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+          - ansible_facts['architecture'] in ['x86_64', 'aarch64']
+        fail_msg: This playbook requires Debian or Ubuntu on amd64 or arm64.
+
+    - name: Download the official Brave APT signing keyring
+      ansible.builtin.get_url:
+        url: '{{ brave_apt_url }}/brave-browser-archive-keyring.gpg'
+        dest: /usr/share/keyrings/brave-browser-archive-keyring.gpg
+        owner: root
+        group: root
+        mode: '0644'
+        force: true
+      register: brave_keyring
+
+    - name: Add the official Brave release repository
+      ansible.builtin.get_url:
+        url: '{{ brave_apt_url }}/brave-browser.sources'
+        dest: /etc/apt/sources.list.d/brave-browser-release.sources
+        owner: root
+        group: root
+        mode: '0644'
+        force: true
+      register: brave_source
+
+    - name: Refresh APT metadata
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: '{{ 0 if brave_keyring.changed or brave_source.changed else 3600 }}'
+      when: not ansible_check_mode
