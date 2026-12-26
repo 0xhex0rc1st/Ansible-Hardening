@@ -41,3 +41,57 @@
         masked: true
       loop: '{{ hardening_units }}'
       when: item in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)
+
+    - name: Sandbox wpa_supplicant when installed
+      when: "'wpa_supplicant.service' in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)"
+      block:
+        - name: Create the wpa_supplicant drop-in directory
+          ansible.builtin.file:
+            path: /etc/systemd/system/wpa_supplicant.service.d
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          register: wpa_supplicant_dropin_dir
+
+        - name: Write the wpa_supplicant sandboxing drop-in
+          when: not ansible_check_mode or not wpa_supplicant_dropin_dir.changed
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/wpa_supplicant.service.d/90-sandboxing.conf
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              [Service]
+              NoNewPrivileges=yes
+              ProtectSystem=full
+              ProtectHome=yes
+              PrivateTmp=yes
+              ProtectKernelTunables=yes
+              ProtectKernelModules=yes
+              ProtectKernelLogs=yes
+              ProtectControlGroups=yes
+              ProtectClock=yes
+              RestrictNamespaces=yes
+              RestrictSUIDSGID=yes
+              LockPersonality=yes
+              MemoryDenyWriteExecute=yes
+              RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+              SystemCallArchitectures=native
+          notify:
+            - Reload systemd for wpa_supplicant
+            - Restart wpa_supplicant if running
+
+  handlers:
+    - name: Reload systemd for wpa_supplicant
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Restart wpa_supplicant if running
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - try-restart
+          - wpa_supplicant.service
+      when: not ansible_check_mode
