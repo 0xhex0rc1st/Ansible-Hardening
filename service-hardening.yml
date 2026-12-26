@@ -6,8 +6,6 @@
   gather_facts: true
 
   vars:
-    # Enable only after testing Wi-Fi on this host with console access.
-    wpa_supplicant_strict_sandbox: false
     hardening_units:
       # Stop activation units before stopping the services they can start.
       - cups.socket
@@ -84,13 +82,11 @@
               ProtectProc=invisible
               ProcSubset=all
               UMask=0077
-              {% if wpa_supplicant_strict_sandbox | bool %}
               CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN
               DevicePolicy=closed
               DeviceAllow=/dev/rfkill rw
               SystemCallFilter=@system-service
               SystemCallErrorNumber=EPERM
-              {% endif %}
           notify:
             - Reload systemd for wpa_supplicant
             - Restart wpa_supplicant if running
