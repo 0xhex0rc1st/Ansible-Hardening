@@ -35,6 +35,7 @@
       - cups.service
       - avahi-daemon.service
       - iio-sensor-proxy.service
+      - rc-local.service
 
   tasks:
     - name: Require systemd
