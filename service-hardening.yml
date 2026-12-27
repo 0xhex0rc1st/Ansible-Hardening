@@ -122,6 +122,11 @@
               RestrictRealtime=yes
               RestrictSUIDSGID=yes
               SystemCallArchitectures=native
+              RestrictNamespaces=yes
+              ProtectHostname=yes
+              RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+              SystemCallFilter=@system-service
+              SystemCallErrorNumber=EPERM
           notify:
             - Reload systemd for NetworkManager
             - Restart NetworkManager if running
