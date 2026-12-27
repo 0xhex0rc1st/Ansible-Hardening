@@ -247,6 +247,21 @@
           settings: |
             {{ desktop_service_sandbox | trim }}
             RestrictAddressFamilies=AF_UNIX
+        - unit: power-profiles-daemon.service
+          settings: |
+            [Service]
+            IPAddressDeny=any
+            LockPersonality=yes
+            RestrictRealtime=yes
+            RestrictSUIDSGID=yes
+            SystemCallArchitectures=native
+        - unit: rtkit-daemon.service
+          settings: |
+            [Service]
+            IPAddressDeny=any
+            LockPersonality=yes
+            RestrictSUIDSGID=yes
+            SystemCallArchitectures=native
       loop_control:
         loop_var: sandbox_service
         label: '{{ sandbox_service.unit }}'
@@ -343,4 +358,14 @@
     - name: Restart alsa-state.service if running
       ansible.builtin.command:
         argv: [systemctl, try-restart, alsa-state.service]
+      when: not ansible_check_mode
+
+    - name: Restart power-profiles-daemon.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, power-profiles-daemon.service]
+      when: not ansible_check_mode
+
+    - name: Restart rtkit-daemon.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, rtkit-daemon.service]
       when: not ansible_check_mode
