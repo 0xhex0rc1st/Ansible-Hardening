@@ -30,11 +30,14 @@
       - cups.socket
       - cups.path
       - avahi-daemon.socket
+      - saned.socket
       - bluetooth.service
       - cups-browsed.service
       - cups.service
       - avahi-daemon.service
       - iio-sensor-proxy.service
+      - saned.service
+      - saned@.service
       - rc-local.service
 
   tasks:
@@ -62,6 +65,20 @@
         masked: true
       loop: '{{ hardening_units }}'
       when: item in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)
+
+    - name: Purge packages after stopping, disabling, and masking their services
+      when: ansible_facts['pkg_mgr'] == 'apt'
+      ansible.builtin.apt:
+        name:
+          - avahi-daemon
+          - bluez
+          - cups-daemon
+          - cups-browsed
+          - sane-utils
+          - iio-sensor-proxy
+        state: absent
+        purge: true
+        autoremove: false
 
     - name: Sandbox wpa_supplicant when installed
       when: "'wpa_supplicant.service' in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)"
