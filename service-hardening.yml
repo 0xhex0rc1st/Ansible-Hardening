@@ -15,6 +15,7 @@
       - cups-browsed.service
       - cups.service
       - avahi-daemon.service
+      - iio-sensor-proxy.service
 
   tasks:
     - name: Require systemd
