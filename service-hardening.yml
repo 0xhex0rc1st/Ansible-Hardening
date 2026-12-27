@@ -264,7 +264,7 @@
             RestrictSUIDSGID=yes
             SystemCallArchitectures=native
         - unit: cron.service
-          settings: |
+          settings: &cron_sandbox |
             [Service]
             ProtectSystem=full
             ReadWritePaths=-/etc/apt/preferences.d
@@ -278,6 +278,8 @@
             LockPersonality=yes
             RestrictRealtime=yes
             SystemCallArchitectures=native
+        - unit: anacron.service
+          settings: *cron_sandbox
       loop_control:
         loop_var: sandbox_service
         label: '{{ sandbox_service.unit }}'
@@ -389,4 +391,9 @@
     - name: Restart cron.service if running
       ansible.builtin.command:
         argv: [systemctl, try-restart, cron.service]
+      when: not ansible_check_mode
+
+    - name: Restart anacron.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, anacron.service]
       when: not ansible_check_mode
