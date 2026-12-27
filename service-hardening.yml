@@ -6,6 +6,25 @@
   gather_facts: true
 
   vars:
+    desktop_service_sandbox: |
+      [Service]
+      NoNewPrivileges=yes
+      ProtectSystem=full
+      ProtectHome=yes
+      PrivateTmp=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      ProtectControlGroups=yes
+      ProtectClock=yes
+      ProtectHostname=yes
+      RestrictNamespaces=yes
+      RestrictRealtime=yes
+      RestrictSUIDSGID=yes
+      LockPersonality=yes
+      MemoryDenyWriteExecute=yes
+      SystemCallArchitectures=native
+      IPAddressDeny=any
+
     hardening_units:
       # Stop activation units before stopping the services they can start.
       - cups.socket
@@ -172,7 +191,7 @@
             - Reload systemd for accounts-daemon
             - Restart accounts-daemon if running
 
-    - name: Create graphics switching and disk management drop-in directories
+    - name: Create additional service sandbox drop-in directories
       ansible.builtin.file:
         path: '/etc/systemd/system/{{ sandbox_service.unit }}.d'
         state: directory
@@ -212,12 +231,28 @@
             SystemCallArchitectures=native
             RestrictAddressFamilies=AF_UNIX AF_NETLINK
             IPAddressDeny=any
+        - unit: colord.service
+          settings: |
+            {{ desktop_service_sandbox | trim }}
+            RestrictAddressFamilies=AF_UNIX AF_NETLINK
+        - unit: upower.service
+          settings: |
+            {{ desktop_service_sandbox | trim }}
+            RestrictAddressFamilies=AF_UNIX AF_NETLINK
+        - unit: low-memory-monitor.service
+          settings: |
+            {{ desktop_service_sandbox | trim }}
+            RestrictAddressFamilies=AF_UNIX
+        - unit: alsa-state.service
+          settings: |
+            {{ desktop_service_sandbox | trim }}
+            RestrictAddressFamilies=AF_UNIX
       loop_control:
         loop_var: sandbox_service
         label: '{{ sandbox_service.unit }}'
       when: sandbox_service.unit in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)
 
-    - name: Write graphics switching and disk management sandboxing drop-ins
+    - name: Write additional service sandbox drop-ins
       ansible.builtin.copy:
         dest: '/etc/systemd/system/{{ sandbox_dir.sandbox_service.unit }}.d/90-sandboxing.conf'
         owner: root
@@ -288,4 +323,24 @@
     - name: Restart udisks2.service if running
       ansible.builtin.command:
         argv: [systemctl, try-restart, udisks2.service]
+      when: not ansible_check_mode
+
+    - name: Restart colord.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, colord.service]
+      when: not ansible_check_mode
+
+    - name: Restart upower.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, upower.service]
+      when: not ansible_check_mode
+
+    - name: Restart low-memory-monitor.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, low-memory-monitor.service]
+      when: not ansible_check_mode
+
+    - name: Restart alsa-state.service if running
+      ansible.builtin.command:
+        argv: [systemctl, try-restart, alsa-state.service]
       when: not ansible_check_mode
