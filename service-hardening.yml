@@ -91,6 +91,41 @@
             - Reload systemd for wpa_supplicant
             - Restart wpa_supplicant if running
 
+    - name: Sandbox NetworkManager when installed
+      when: "'NetworkManager.service' in (hardening_unit_files.stdout_lines | map('split') | map('first') | list)"
+      block:
+        - name: Create the NetworkManager drop-in directory
+          ansible.builtin.file:
+            path: /etc/systemd/system/NetworkManager.service.d
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          register: networkmanager_dropin_dir
+
+        - name: Write the NetworkManager sandboxing drop-in
+          when: not ansible_check_mode or not networkmanager_dropin_dir.changed
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/NetworkManager.service.d/90-sandboxing.conf
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              [Service]
+              ProtectHome=read-only
+              PrivateTmp=yes
+              ProtectKernelLogs=yes
+              ProtectControlGroups=yes
+              ProtectClock=yes
+              LockPersonality=yes
+              MemoryDenyWriteExecute=yes
+              RestrictRealtime=yes
+              RestrictSUIDSGID=yes
+              SystemCallArchitectures=native
+          notify:
+            - Reload systemd for NetworkManager
+            - Restart NetworkManager if running
+
   handlers:
     - name: Reload systemd for wpa_supplicant
       ansible.builtin.systemd_service:
@@ -103,4 +138,17 @@
           - systemctl
           - try-restart
           - wpa_supplicant.service
+      when: not ansible_check_mode
+
+    - name: Reload systemd for NetworkManager
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Restart NetworkManager if running
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - try-restart
+          - NetworkManager.service
       when: not ansible_check_mode
